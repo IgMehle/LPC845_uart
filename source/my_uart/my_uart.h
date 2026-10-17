@@ -8,6 +8,7 @@
 #ifndef MY_UART_H_
 #define MY_UART_H_
 
+//#include <stddef.h>
 #include "LPC845.h"
 #include "fsl_usart.h"
 
@@ -30,20 +31,24 @@ typedef struct {
 void uart_init(uart_handle_t n, uint32_t baudrate);
 void uart_enable_irq(uart_handle_t n);
 
+// ISR
+void uart_irq_handler(uart_handle_t uart);
+#define ISR_ON_MAIN 1
+
 // READ
-uint8_t uart_new_line(void);
-uint8_t uart_getc(void);
+uint8_t uart_eol_received(void);
+char uart_getc(uart_handle_t n);
+size_t uart_readline(uart_handle_t n, char *ptr);
 
 // WRITE
-void uart_write_blocking(uart_handle_t n, char *ptr);
-void uart_write(uart_handle_t n, char *ptr);
+size_t uart_write_blocking(uart_handle_t n, char *ptr);
+size_t uart_write(uart_handle_t n, char *ptr);
+#define uart_puts(uart, str) uart_write(uart, str)
 
-// RING BUFFERS
-void buffer_push(volatile ring_buffer_t *rb, char c);
-char buffer_pop(volatile ring_buffer_t *rb);
-// Teraterm manda 0x08 (ASCII BS).
-// Algunos terminales mandan 0x7F (DEL).
-// Conviene manejar los dos:
-uint8_t buffer_unpush(volatile ring_buffer_t *rb);
+// IMPLEMENTAR A FUTURO
+//#define PRINTF  printf
+//#define SCANF   scanf
+//#define PUTCHAR putchar
+//#define GETCHAR getchar
 
 #endif /* MY_UART_H_ */

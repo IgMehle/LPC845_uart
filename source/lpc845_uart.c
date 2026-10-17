@@ -21,16 +21,17 @@
 #include <string.h>
 #include "my_uart/my_uart.h"
 /* TODO: insert other definitions and declarations here. */
-#define UART0_TX_PIN	25
-#define UART0_RX_PIN	24
+//#define UART0_TX_PIN	25
+//#define UART0_RX_PIN	24
 //#define UART1_TX_PIN	7
 //#define UART1_RX_PIN	12
 
 /*
  * @brief   Application entry point.
  */
-int main(void) {
-
+int main(void)
+{
+	// EL HARDWARE SE INICIALIZA EN EL MAIN
 	BOARD_InitBootPins();
 	BOARD_InitBootClocks();
 	BOARD_InitBootPeripherals();
@@ -46,13 +47,12 @@ int main(void) {
 	//SWM_SetMovablePinSelect(SWM0, kSWM_USART0_TXD, UART0_TX_PIN);
 	//SWM_SetMovablePinSelect(SWM0, kSWM_USART0_RXD, UART0_RX_PIN);
 	//CLOCK_DisableClock(kCLOCK_Swm);
+
 	//CLOCK_Select(kUART0_Clk_From_MainClk);
 
 	// UART0 INIT
 	uart_init(0, 9600U);
 
-	char c = 0;
-	uint8_t i = 0;
 	char bf[UART_BUFFER_SIZE];
 	char prompt[] = ">> ";
 	uart_write(0, prompt);
@@ -63,23 +63,12 @@ int main(void) {
 //			rx_echo[0] = '\0';
 //		}
 		// Chequeo si termine de recibir una linea
-		if (uart_new_line()) {
+		if (uart_eol_received()) {
 			// terminacion de linea CRLF
 			uart_write(0, "\r\n");
 
 			// Copio rx_buffer a buffer local
-			i = 0;
-			// lectura inicial
-			c = uart_getc();
-			while (c) {
-				// copio caracter
-				bf[i] = c;
-				i++;
-				// vuelvo a leer
-				c = uart_getc();
-			}
-			// aseguro terminacion de string
-			bf[i] = '\0';
+			uart_readline(0, bf);
 
 			if (bf[0] != '\0') {
 				// Comparo y escribo en uart
@@ -95,4 +84,8 @@ int main(void) {
     return 0;
 }
 
-
+void USART0_IRQHandler(void)
+{
+	uart_irq_handler(0);
+	SDK_ISR_EXIT_BARRIER;
+}
