@@ -63,7 +63,7 @@ int main(void)
 //			rx_echo[0] = '\0';
 //		}
 		// Chequeo si termine de recibir una linea
-		if (uart_eol_received()) {
+		if (uart_eol_received(0)) {
 			// terminacion de linea CRLF
 			uart_write(0, "\r\n");
 

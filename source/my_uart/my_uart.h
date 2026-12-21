@@ -13,8 +13,13 @@
 #include "fsl_usart.h"
 
 // BUFFER SIZE
-#define UART_BUFFER_SIZE	64
+#define UART_BUFFER_SIZE	128
 #define RING_BF_MASK		(UART_BUFFER_SIZE - 1)
+
+// UART N INSTANCES
+#ifndef UART_INSTANCES
+#define UART_INSTANCES 2
+#endif
 
 // UART HANDLE
 typedef uint8_t	uart_handle_t;
@@ -36,7 +41,7 @@ void uart_irq_handler(uart_handle_t uart);
 #define ISR_ON_MAIN 1
 
 // READ
-uint8_t uart_eol_received(void);
+uint8_t uart_eol_received(uint8_t n);
 char uart_getc(uart_handle_t n);
 size_t uart_readline(uart_handle_t n, char *ptr);
 

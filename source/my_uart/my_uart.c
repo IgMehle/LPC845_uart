@@ -18,9 +18,9 @@ static IRQn_Type usart_irqn[]  = {
 	USART2_IRQn};
 
 // VARIABLES DE LA LIBRERIA
-volatile ring_buffer_t rx_buffer;
-volatile ring_buffer_t tx_buffer;
-volatile uint8_t flag_new_line = 0;
+volatile ring_buffer_t rx_buffer[N_UART_INSTANCES];
+volatile ring_buffer_t tx_buffer[N_UART_INSTANCES];
+volatile uint8_t flag_new_line[N_UART_INSTANCES] = {0};
 
 // RING BUFFERS
 static void buffer_push(volatile ring_buffer_t *rb, char c);
@@ -53,9 +53,9 @@ void uart_irq_handler(uart_handle_t n)
 			if (c == '\r') {
 				last_was_cr = 1;
 				// termino el string
-				buffer_push(&rx_buffer, '\0');
+				buffer_push(&rx_buffer[n], '\0');
 				// levanto flag de nueva linea
-				flag_new_line = 1;
+				flag_new_line[n] = 1;
 
 			}
 			// Si llego caracter LF
@@ -65,9 +65,9 @@ void uart_irq_handler(uart_handle_t n)
 				if (last_was_cr) last_was_cr = 0;
 				else {
 					// Es un LF solo
-					buffer_push(&rx_buffer, '\0');
+					buffer_push(&rx_buffer[n], '\0');
 					// levanto flag de nueva linea
-					flag_new_line = 1;
+					flag_new_line[n] = 1;
 				}
 			}
 			// Si llego backspace
@@ -75,7 +75,7 @@ void uart_irq_handler(uart_handle_t n)
 			// Algunos terminales mandan 0x7F (DEL).
 			// Conviene manejar los dos:
 			else if (c == '\b' || c == 0x7F) {
-				if (buffer_unpush(&rx_buffer)) {
+				if (buffer_unpush(&rx_buffer[n])) {
 					// habia algo: mandar secuencia de borrado
 					rx_echo[0] = '\b';
 					rx_echo[1] = ' ';
@@ -91,7 +91,7 @@ void uart_irq_handler(uart_handle_t n)
 			}
 			else {
 				last_was_cr = 0;
-				buffer_push(&rx_buffer, c);
+				buffer_push(&rx_buffer[n], c);
 				// escribo echo de caracter
 				rx_echo[0] = c;
 				rx_echo[1] = '\0';
@@ -104,7 +104,7 @@ void uart_irq_handler(uart_handle_t n)
 	// TX
 	if (flags & kUSART_TxReady) {
 		// Hay caracter no nulo en el buffer?
-		c = buffer_pop(&tx_buffer);
+		c = buffer_pop(&tx_buffer[n]);
 		// Si es valido lo envio
 		if (c) USART_WriteByte(usart[n], c);
 		// Si no hay mas caracteres en el buffer apago la IRQ
@@ -116,6 +116,16 @@ void uart_irq_handler(uart_handle_t n)
 void USART0_IRQHandler(void)
 {
 	uart_irq_handler(0);
+	SDK_ISR_EXIT_BARRIER;
+}
+void USART1_IRQHandler(void)
+{
+	uart_irq_handler(1);
+	SDK_ISR_EXIT_BARRIER;
+}
+void USART2_IRQHandler(void)
+{
+	uart_irq_handler(2);
 	SDK_ISR_EXIT_BARRIER;
 }
 #endif
@@ -146,10 +156,10 @@ void uart_enable_irq(uart_handle_t n)
     NVIC_EnableIRQ(usart_irqn[n]);
 }
 
-uint8_t inline uart_eol_received(void)
+uint8_t inline uart_eol_received(uint8_t n)
 {
-	if (flag_new_line) {
-		flag_new_line = 0;
+	if (flag_new_line[n]) {
+		flag_new_line[n] = 0;
 		return 1;
 	}
 	else return 0;
@@ -157,7 +167,7 @@ uint8_t inline uart_eol_received(void)
 
 char uart_getc(uart_handle_t n)
 {
-	return buffer_pop(&rx_buffer);
+	return buffer_pop(&rx_buffer[n]);
 }
 
 size_t uart_readline(uart_handle_t n, char *ptr)
@@ -203,7 +213,7 @@ size_t uart_write(uart_handle_t n, char *ptr)
 {
 	size_t bytes = 0; // bytes escritos
 	while (*ptr != 0) {
-		buffer_push(&tx_buffer, *ptr);
+		buffer_push(&tx_buffer[n], *ptr);
 		// Muevo puntero
 		ptr++;
 		// Incremento contador de bytes escritos
