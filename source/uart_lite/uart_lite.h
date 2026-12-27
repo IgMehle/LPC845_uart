@@ -23,6 +23,9 @@
 // UART HANDLE
 //typedef uint8_t	uart_handle_t;
 
+// ECHO
+#define ECHO_ENABLED 1
+
 // RING BUFFER
 typedef struct {
 	char bf[UART_BUFFER_SIZE];

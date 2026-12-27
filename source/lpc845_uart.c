@@ -64,9 +64,10 @@ int main(void)
 //		}
 		// Chequeo si termine de recibir una linea
 		if (uart_eol_received(0)) {
+#if ECHO_ENABLED
 			// terminacion de linea CRLF
 			uart_write(0, "\r\n");
-
+#endif
 			// Copio rx_buffer a buffer local
 			uart_readline(0, bf);
 

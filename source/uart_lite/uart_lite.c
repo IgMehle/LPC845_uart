@@ -33,7 +33,7 @@ static uint8_t buffer_unpush(volatile ring_buffer_t *rb);
 void uart_irq_handler(uint8_t n)
 {
 	uint32_t flags = USART_GetStatusFlags(uart[n]);
-	static uint8_t last_was_cr = 0;
+	static uint8_t last_was_cr[UART_INSTANCES] = {0};
 	static char rx_echo[4] = {0};
 	static char c = 0;
 
@@ -53,7 +53,7 @@ void uart_irq_handler(uint8_t n)
 
 			// Si llego caracter CR
 			if (c == '\r') {
-				last_was_cr = 1;
+				last_was_cr[n] = 1;
 				// termino el string
 				buffer_push(&rx_buffer[n], '\0');
 				// levanto flag de nueva linea
@@ -64,7 +64,7 @@ void uart_irq_handler(uint8_t n)
 			else if (c == '\n') {
 				// Si previamente llego un CR, es un CRLF
 				// Ignoro el LF
-				if (last_was_cr) last_was_cr = 0;
+				if (last_was_cr[n]) last_was_cr[n] = 0;
 				else {
 					// Es un LF solo
 					buffer_push(&rx_buffer[n], '\0');
@@ -83,21 +83,26 @@ void uart_irq_handler(uint8_t n)
 					rx_echo[1] = ' ';
 					rx_echo[2] = '\b';
 					rx_echo[3] = '\0';
+#if ECHO_ENABLED
 					uart_write(n, rx_echo);
+#endif
 				}
 				else {
 					// buffer vacio: no echo
 					rx_echo[0] = '\0';
 				}
-				last_was_cr = 0;
+				last_was_cr[n] = 0;
 			}
 			else {
-				last_was_cr = 0;
+				last_was_cr[n] = 0;
 				buffer_push(&rx_buffer[n], c);
 				// escribo echo de caracter
 				rx_echo[0] = c;
 				rx_echo[1] = '\0';
+
+#if ECHO_ENABLED
 				uart_write(n, rx_echo);
+#endif
 			}
 
 		}
@@ -108,7 +113,7 @@ void uart_irq_handler(uint8_t n)
 		// Hay caracter no nulo en el buffer?
 		c = buffer_pop(&tx_buffer[n]);
 		// Si es valido lo envio
-		if (c) USART_WriteByte(usart[n], c);
+		if (c) USART_WriteByte(uart[n], c);
 		// Si no hay mas caracteres en el buffer apago la IRQ
 		else USART_DisableInterrupts(uart[n], kUSART_TxReadyInterruptEnable);
 	}
@@ -179,7 +184,7 @@ size_t uart_readline(uint8_t n, char *ptr)
 	// contador
 	int i = 0;
 	// lectura inicial
-	char c = uart_getc(0);
+	char c = uart_getc(n);
 	while (c) {
 		// copio byte
 		ptr[i] = c;
@@ -187,7 +192,7 @@ size_t uart_readline(uint8_t n, char *ptr)
 		ptr++;
 		i++;
 		// vuelvo a leer
-		c = uart_getc(0);
+		c = uart_getc(n);
 	}
 	// aseguro terminacion de string
 	ptr[i] = '\0';
