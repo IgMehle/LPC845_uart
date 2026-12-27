@@ -6,21 +6,23 @@
  */
 
 #include "my_uart.h"
+#include "LPC845.h"
+#include "fsl_usart.h"
 
 // USART INSTANCES
-static USART_Type* usart[] = {
+static USART_Type* uart[] = {
 	USART0,
 	USART1,
 	USART2};
-static IRQn_Type usart_irqn[]  = {
+static IRQn_Type uart_irqn[]  = {
 	USART0_IRQn, 
 	USART1_IRQn, 
 	USART2_IRQn};
 
 // VARIABLES DE LA LIBRERIA
-volatile ring_buffer_t rx_buffer[N_UART_INSTANCES];
-volatile ring_buffer_t tx_buffer[N_UART_INSTANCES];
-volatile uint8_t flag_new_line[N_UART_INSTANCES] = {0};
+volatile ring_buffer_t rx_buffer[UART_INSTANCES];
+volatile ring_buffer_t tx_buffer[UART_INSTANCES];
+volatile uint8_t flag_new_line[UART_INSTANCES] = {0};
 
 // RING BUFFERS
 static void buffer_push(volatile ring_buffer_t *rb, char c);
@@ -28,9 +30,9 @@ static char buffer_pop(volatile ring_buffer_t *rb);
 static uint8_t buffer_unpush(volatile ring_buffer_t *rb);
 
 // ISR UART
-void uart_irq_handler(uart_handle_t n)
+void uart_irq_handler(uint8_t n)
 {
-	uint32_t flags = USART_GetStatusFlags(usart[n]);
+	uint32_t flags = USART_GetStatusFlags(uart[n]);
 	static uint8_t last_was_cr = 0;
 	static char rx_echo[4] = {0};
 	static char c = 0;
@@ -42,12 +44,12 @@ void uart_irq_handler(uart_handle_t n)
 		                        kUSART_ParityErrorFlag |
 		                        kUSART_RxNoiseFlag);
 		if (err) {
-			USART_ClearStatusFlags(usart[n], err); // W1C vía SDK
-			(void)USART_ReadByte(usart[n]);        // descartar byte corrupto
+			USART_ClearStatusFlags(uart[n], err); // W1C vía SDK
+			(void)USART_ReadByte(uart[n]);        // descartar byte corrupto
 		}
 		else {
 			// Leo byte recibido
-			uint8_t c = USART_ReadByte(usart[n]);
+			uint8_t c = USART_ReadByte(uart[n]);
 
 			// Si llego caracter CR
 			if (c == '\r') {
@@ -108,7 +110,7 @@ void uart_irq_handler(uart_handle_t n)
 		// Si es valido lo envio
 		if (c) USART_WriteByte(usart[n], c);
 		// Si no hay mas caracteres en el buffer apago la IRQ
-		else USART_DisableInterrupts(usart[n], kUSART_TxReadyInterruptEnable);
+		else USART_DisableInterrupts(uart[n], kUSART_TxReadyInterruptEnable);
 	}
 }
 
@@ -130,7 +132,7 @@ void USART2_IRQHandler(void)
 }
 #endif
 
-void uart_init(uart_handle_t n, uint32_t baudrate)
+void uart_init(uint8_t n, uint32_t baudrate)
 {
 	usart_config_t config;
 	USART_GetDefaultConfig(&config);
@@ -138,22 +140,24 @@ void uart_init(uart_handle_t n, uint32_t baudrate)
 	// Parametros de la UART0
 	config.baudRate_Bps  = baudrate;
 	config.parityMode    = kUSART_ParityDisabled;   // o kUSART_ParityEven/Odd
-	config.stopBitCount  = kUSART_OneStopBit;        // o kUSART_TwoStopBit
+	config.stopBitCount  = kUSART_OneStopBit;       // o kUSART_TwoStopBit
 	config.bitCountPerChar = kUSART_8BitsPerChar;
 	config.enableTx      = true;
 	config.enableRx      = true;
 	// Init uart
-	USART_Init(usart[n], &config, CLOCK_GetFreq(kCLOCK_MainClk));
+	// Ver de modificar la funcion para validar
+	if (USART_Init(uart[n], &config, CLOCK_GetFreq(kCLOCK_MainClk)) != kStatus_Success) return;
 
 	// Habilito IRQ de RX
 	uart_enable_irq(n);
 }
 
-void uart_enable_irq(uart_handle_t n)
+void uart_enable_irq(uint8_t n)
 {
 	// Habilito IRQ de RX
-	USART_EnableInterrupts(usart[n], kUSART_RxReadyInterruptEnable);
-    NVIC_EnableIRQ(usart_irqn[n]);
+	USART_EnableInterrupts(uart[n], kUSART_RxReadyInterruptEnable);// |
+									//kUSART_HardwareOverRunInterruptEnable);
+    NVIC_EnableIRQ(uart_irqn[n]);
 }
 
 uint8_t inline uart_eol_received(uint8_t n)
@@ -165,12 +169,12 @@ uint8_t inline uart_eol_received(uint8_t n)
 	else return 0;
 }
 
-char uart_getc(uart_handle_t n)
+char uart_getc(uint8_t n)
 {
 	return buffer_pop(&rx_buffer[n]);
 }
 
-size_t uart_readline(uart_handle_t n, char *ptr)
+size_t uart_readline(uint8_t n, char *ptr)
 {
 	// contador
 	int i = 0;
@@ -191,13 +195,13 @@ size_t uart_readline(uart_handle_t n, char *ptr)
 	return (size_t) i;
 }
 
-size_t uart_write_blocking(uart_handle_t n, char *ptr)
+size_t uart_write_blocking(uint8_t n, const char *ptr)
 {
 	size_t bytes = 0; // bytes escritos
 	while (*ptr != 0) {
 		// Espera TXRDY y escribe - sin gap entre bytes
-		while (!(USART_GetStatusFlags(usart[n]) & kUSART_TxReady));
-		USART_WriteByte(usart[n], *ptr);
+		while (!(USART_GetStatusFlags(uart[n]) & kUSART_TxReady));
+		USART_WriteByte(uart[n], *ptr);
 		// Muevo puntero
 		ptr++;
 		// Incremento contador de bytes escritos
@@ -205,14 +209,15 @@ size_t uart_write_blocking(uart_handle_t n, char *ptr)
 	}
 	// TXIDLE una sola vez al final: garantiza que el último byte
 	// salió completo antes de que la función retorne
-	while (!(USART_GetStatusFlags(usart[n]) & kUSART_TxIdleFlag));
+	while (!(USART_GetStatusFlags(uart[n]) & kUSART_TxIdleFlag));
 	return bytes;
 }
 
-size_t uart_write(uart_handle_t n, char *ptr)
+size_t uart_write(uint8_t n, const char *ptr)
 {
 	size_t bytes = 0; // bytes escritos
 	while (*ptr != 0) {
+		// revisar si se puede validar el push antes de incrementar contador y puntero
 		buffer_push(&tx_buffer[n], *ptr);
 		// Muevo puntero
 		ptr++;
@@ -220,7 +225,7 @@ size_t uart_write(uart_handle_t n, char *ptr)
 		bytes++;
 	}
 	// habilito TX IRQ
-	USART_EnableInterrupts(usart[n], kUSART_TxReadyInterruptEnable);
+	USART_EnableInterrupts(uart[n], kUSART_TxReadyInterruptEnable);
 	return bytes;
 }
 
