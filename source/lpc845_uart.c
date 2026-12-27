@@ -19,7 +19,7 @@
 #include "fsl_swm.h"
 #include "fsl_usart.h"
 #include <string.h>
-#include "my_uart/my_uart.h"
+#include "uart_lite/uart_lite.h"
 /* TODO: insert other definitions and declarations here. */
 //#define UART0_TX_PIN	25
 //#define UART0_RX_PIN	24

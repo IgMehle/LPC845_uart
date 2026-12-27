@@ -5,8 +5,8 @@
  *      Author: Ignacio Mehle
  */
 
-#ifndef MY_UART_H_
-#define MY_UART_H_
+#ifndef UART_LITE_H_
+#define UART_LITE_H_
 
 #include <stddef.h>
 #include <stdint.h>
@@ -55,4 +55,4 @@ size_t uart_write(uint8_t n, const char *ptr);
 //#define PUTCHAR putchar
 //#define GETCHAR getchar
 
-#endif /* MY_UART_H_ */
+#endif /* UART_LITE_H_ */

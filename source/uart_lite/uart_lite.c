@@ -5,11 +5,11 @@
  *      Author: Ignacio Mehle
  */
 
-#include "my_uart.h"
+#include <uart_lite/uart_lite.h>
 #include "LPC845.h"
 #include "fsl_usart.h"
 
-// USART INSTANCES
+// UART INSTANCES
 static USART_Type* uart[] = {
 	USART0,
 	USART1,
