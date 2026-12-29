@@ -23,10 +23,12 @@ static IRQn_Type uart_irqn[]  = {
 volatile ring_buffer_t rx_buffer[UART_INSTANCES];
 volatile ring_buffer_t tx_buffer[UART_INSTANCES];
 volatile uint8_t flag_new_line[UART_INSTANCES] = {0};
+volatile uart_stats_t uart_stats[UART_INSTANCES];
+volatile uint8_t write_lock = 0;
 
 // RING BUFFERS
-static void buffer_push(volatile ring_buffer_t *rb, char c);
-static char buffer_pop(volatile ring_buffer_t *rb);
+static bool buffer_push(volatile ring_buffer_t *rb, char c);
+static bool buffer_pop(volatile ring_buffer_t *rb, char *c);
 static uint8_t buffer_unpush(volatile ring_buffer_t *rb);
 
 // ISR UART
@@ -34,23 +36,31 @@ void uart_irq_handler(uint8_t n)
 {
 	uint32_t flags = USART_GetStatusFlags(uart[n]);
 	static uint8_t last_was_cr[UART_INSTANCES] = {0};
-	static char rx_echo[4] = {0};
-	static char c = 0;
+	char rx_echo[4] = {0};
+	
+	// Errores: se cuentan y limpian haya o no dato listo
+	uint32_t err = flags & (kUSART_HardwareOverrunFlag | kUSART_FramErrorFlag |
+	                        kUSART_ParityErrorFlag | kUSART_RxNoiseFlag);
+	if (err) {
+		if (err & kUSART_HardwareOverrunFlag) uart_stats[n].overrun++;
+		if (err & kUSART_FramErrorFlag)       uart_stats[n].framing++;
+		if (err & kUSART_ParityErrorFlag)     uart_stats[n].parity++;
+		if (err & kUSART_RxNoiseFlag)         uart_stats[n].noise++;
+		USART_ClearStatusFlags(uart[n], err); // W1C via SDK
+	}
 
 	// RX
 	if (flags & kUSART_RxReady) {
-		// Revisar errores ANTES de leer el dato
-		uint32_t err = flags & (kUSART_FramErrorFlag |
-		                        kUSART_ParityErrorFlag |
-		                        kUSART_RxNoiseFlag);
-		if (err) {
-			USART_ClearStatusFlags(uart[n], err); // W1C vía SDK
-			(void)USART_ReadByte(uart[n]);        // descartar byte corrupto
+		// Leo byte recibido (libera RXRDY)
+		uint8_t c = USART_ReadByte(uart[n]);
+		
+		// Un overrun no corrompe el byte leido; los otros errores si
+		if (err & ~(uint32_t)kUSART_HardwareOverrunFlag) {
+			// descartar byte corrupto
 		}
 		else {
-			// Leo byte recibido
-			uint8_t c = USART_ReadByte(uart[n]);
-
+			uart_stats[n].rx++;
+			
 			// Si llego caracter CR
 			if (c == '\r') {
 				last_was_cr[n] = 1;
@@ -104,16 +114,14 @@ void uart_irq_handler(uint8_t n)
 				uart_write(n, rx_echo);
 #endif
 			}
-
 		}
 	}
 
 	// TX
 	if (flags & kUSART_TxReady) {
-		// Hay caracter no nulo en el buffer?
-		c = buffer_pop(&tx_buffer[n]);
-		// Si es valido lo envio
-		if (c) USART_WriteByte(uart[n], c);
+		char out = 0;
+		// Si hay dato lo envio (incluido 0x00)
+		if (buffer_pop(&tx_buffer[n], &out)) USART_WriteByte(uart[n], (uint8_t)out);
 		// Si no hay mas caracteres en el buffer apago la IRQ
 		else USART_DisableInterrupts(uart[n], kUSART_TxReadyInterruptEnable);
 	}
@@ -176,7 +184,9 @@ uint8_t inline uart_eol_received(uint8_t n)
 
 char uart_getc(uint8_t n)
 {
-	return buffer_pop(&rx_buffer[n]);
+	char c = 0;
+	buffer_pop(&rx_buffer[n], &c);
+	return c;
 }
 
 size_t uart_readline(uint8_t n, char *ptr)
@@ -196,7 +206,7 @@ size_t uart_readline(uint8_t n, char *ptr)
 	}
 	// aseguro terminacion de string
 	ptr[i] = '\0';
-	// devuelvo bytes leidos de buffer
+	// devuelvo caracteres no nulos leidos de buffer
 	return (size_t) i;
 }
 
@@ -222,46 +232,55 @@ size_t uart_write(uint8_t n, const char *ptr)
 {
 	size_t bytes = 0; // bytes escritos
 	while (*ptr != 0) {
-		// revisar si se puede validar el push antes de incrementar contador y puntero
-		buffer_push(&tx_buffer[n], *ptr);
-		// Muevo puntero
-		ptr++;
-		// Incremento contador de bytes escritos
-		bytes++;
+		// validar el push antes de incrementar contador y puntero
+		if (buffer_push(&tx_buffer[n], *ptr)){
+			// Muevo puntero
+			ptr++;
+			// Incremento contador de bytes escritos
+			bytes++;
+		}
+		else break;
 	}
 	// habilito TX IRQ
 	USART_EnableInterrupts(uart[n], kUSART_TxReadyInterruptEnable);
 	return bytes;
 }
 
-static void buffer_push(volatile ring_buffer_t *rb, char c)
+bool uart_putc(uint8_t n, char c)
+{
+	bool ok = buffer_push(&tx_buffer[n], c);
+	if (!ok) uart_stats[n].tx_drop++;
+	USART_EnableInterrupts(uart[n], kUSART_TxReadyInterruptEnable);
+	return ok;
+}
+
+static bool buffer_push(volatile ring_buffer_t *rb, char c)
 {
 	// calculo la posicion del nuevo head
 	uint8_t next_head = (rb->head + 1) & RING_BF_MASK;
 	// uint8_t next_head = (rb->head + 1) % UART_BUFFER_SIZE;
 	// si next apunta a tail, el buffer esta lleno
 	if (next_head == rb->tail) {
-		// overflow
-		return;
+		// overflow, retorno false
+		return false;
 	}
 	// copio caracter
 	rb->bf[rb->head] = c;
 	// actualizo head
 	rb->head = next_head;
-	return;
+	return true;
 }
 
-static char buffer_pop(volatile ring_buffer_t *rb)
+static bool buffer_pop(volatile ring_buffer_t *rb, char *c)
 {
-	// si la queue esta vacia retorno caracter nulo
-	if (rb->tail == rb->head) return '\0';
-	// leo caracter
-	char c = rb->bf[rb->tail];
+	// si la queue esta vacia retorno false (previamente \0)
+	if (rb->tail == rb->head) return false;
+	// leo caracter y devuelvo
+	*c = rb->bf[rb->tail];
 	// calculo nueva posicion de tail
 	rb->tail = (rb->tail + 1) & RING_BF_MASK;
 	//rb->tail = (rb->tail + 1) % UART_BUFFER_SIZE;
-	// retorno caracter leido
-	return c;
+	return true;
 }
 
 // Retorna 1 si había algo para borrar, 0 si el buffer estaba vacío
