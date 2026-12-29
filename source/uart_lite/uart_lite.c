@@ -23,13 +23,18 @@ static IRQn_Type uart_irqn[]  = {
 volatile ring_buffer_t rx_buffer[UART_INSTANCES];
 volatile ring_buffer_t tx_buffer[UART_INSTANCES];
 volatile uint8_t flag_new_line[UART_INSTANCES] = {0};
+static uart_mode_t mode[UART_INSTANCES];
+
 volatile uart_stats_t uart_stats[UART_INSTANCES];
-volatile uint8_t write_lock = 0;
+static volatile uint8_t lines_in[UART_INSTANCES], lines_out[UART_INSTANCES];
+// volatile uint8_t write_lock = 0;
 
 // RING BUFFERS
 static bool buffer_push(volatile ring_buffer_t *rb, char c);
 static bool buffer_pop(volatile ring_buffer_t *rb, char *c);
 static uint8_t buffer_unpush(volatile ring_buffer_t *rb);
+static size_t buffer_free(volatile ring_buffer_t *rb);
+static void rx_terminal(uint8_t n, char c);
 
 // ISR UART
 void uart_irq_handler(uint8_t n)
@@ -145,8 +150,9 @@ void USART2_IRQHandler(void)
 }
 #endif
 
-void uart_init(uint8_t n, uint32_t baudrate)
+void uart_init(uint8_t n, uint32_t baudrate, uart_mode_t m)
 {
+	mode[n] = m;
 	usart_config_t config;
 	USART_GetDefaultConfig(&config);
 
@@ -173,13 +179,9 @@ void uart_enable_irq(uint8_t n)
     NVIC_EnableIRQ(uart_irqn[n]);
 }
 
-uint8_t inline uart_eol_received(uint8_t n)
-{
-	if (flag_new_line[n]) {
-		flag_new_line[n] = 0;
-		return 1;
-	}
-	else return 0;
+bool uart_read_byte(uint8_t n, uint8_t *c) 
+{ 
+	return buffer_pop(&rx_buffer[n], (char *)c); 
 }
 
 char uart_getc(uint8_t n)
@@ -187,6 +189,15 @@ char uart_getc(uint8_t n)
 	char c = 0;
 	buffer_pop(&rx_buffer[n], &c);
 	return c;
+}
+
+uint8_t inline uart_eol_received(uint8_t n)
+{
+	if (flag_new_line[n]) {
+		flag_new_line[n] = 0;
+		return 1;
+	}
+	else return 0;
 }
 
 size_t uart_readline(uint8_t n, char *ptr)
@@ -208,6 +219,16 @@ size_t uart_readline(uint8_t n, char *ptr)
 	ptr[i] = '\0';
 	// devuelvo caracteres no nulos leidos de buffer
 	return (size_t) i;
+}
+
+bool uart_putc(uint8_t n, char c)
+{
+	// uint32_t primask = DisableGlobalIRQ();      // seccion critica
+	bool ok = buffer_push(&tx_buffer[n], c);
+	// EnableGlobalIRQ(primask);
+	if (!ok) uart_stats[n].tx_drop++;
+	USART_EnableInterrupts(uart[n], kUSART_TxReadyInterruptEnable);
+	return ok;
 }
 
 size_t uart_write_blocking(uint8_t n, const char *ptr)
@@ -233,6 +254,7 @@ size_t uart_write(uint8_t n, const char *ptr)
 	size_t bytes = 0; // bytes escritos
 	while (*ptr != 0) {
 		// validar el push antes de incrementar contador y puntero
+		// if (uart_putc(n, ptr[bytes]))
 		if (buffer_push(&tx_buffer[n], *ptr)){
 			// Muevo puntero
 			ptr++;
@@ -244,14 +266,6 @@ size_t uart_write(uint8_t n, const char *ptr)
 	// habilito TX IRQ
 	USART_EnableInterrupts(uart[n], kUSART_TxReadyInterruptEnable);
 	return bytes;
-}
-
-bool uart_putc(uint8_t n, char c)
-{
-	bool ok = buffer_push(&tx_buffer[n], c);
-	if (!ok) uart_stats[n].tx_drop++;
-	USART_EnableInterrupts(uart[n], kUSART_TxReadyInterruptEnable);
-	return ok;
 }
 
 static bool buffer_push(volatile ring_buffer_t *rb, char c)
@@ -287,7 +301,47 @@ static bool buffer_pop(volatile ring_buffer_t *rb, char *c)
 static uint8_t buffer_unpush(volatile ring_buffer_t *rb)
 {
     if (rb->head == rb->tail) return 0;  // nada que borrar
-    rb->head = (rb->head - 1) & RING_BF_MASK;
+	uint8_t prev = (rb->head - 1) & RING_BF_MASK;
+	if (rb->bf[prev] == '\0') return 0;  // no cruzo a la linea anterior
+	rb->head = prev;
+    // rb->head = (rb->head - 1) & RING_BF_MASK;
     // rb->head = (rb->head - 1) % UART_BUFFER_SIZE;
     return 1;
+}
+
+static size_t buffer_free(volatile ring_buffer_t *rb)
+{
+	return (rb->tail - rb->head - 1) & RING_BF_MASK;
+}
+
+// En la ISR, el byte valido queda asi:
+//     uart_stats[n].rx++;
+//     if (mode[n] == UART_MODE_TERMINAL) rx_terminal(n, c);
+//     else if (!buffer_push(&rx_buffer[n], c)) uart_stats[n].rx_drop++;
+static void rx_terminal(uint8_t n, char c)
+{
+	static bool last_was_cr[UART_INSTANCES];
+	bool lf_de_crlf = (c == '\n') && last_was_cr[n];
+	last_was_cr[n] = (c == '\r');
+	if (lf_de_crlf) return;
+
+	if (c == '\r' || c == '\n') {
+		if (buffer_push(&rx_buffer[n], '\0')) lines_in[n]++;
+		else uart_stats[n].rx_drop++;
+	}
+	else if (c == '\b' || c == 0x7F) {
+		if (buffer_unpush(&rx_buffer[n]) && ECHO_ENABLED) uart_write(n, "\b \b");
+	}
+	else if (c != '\0') {
+		if (buffer_free(&rx_buffer[n]) > 1) {   // reservo lugar para el '\0'
+			buffer_push(&rx_buffer[n], c);
+			if (ECHO_ENABLED) uart_putc(n, c);
+		}
+		else uart_stats[n].rx_drop++;
+	}
+}
+
+size_t uart_tx_free(uint8_t n)
+{ 
+	return buffer_free(&tx_buffer[n]);
 }
