@@ -1,0 +1,59 @@
+void rx_terminal(uint8_t n, uint8_t c)
+{
+	static uint8_t last_was_cr[UART_INSTANCES] = {0};
+	char rx_echo[4] = {0};	
+			
+	// Si llego caracter CR
+	if (c == '\r') {
+		last_was_cr[n] = 1;
+		// termino el string
+		buffer_push(&rx_buffer[n], '\0');
+		// levanto flag de nueva linea
+		flag_new_line[n] = 1;
+
+	}
+	// Si llego caracter LF
+	else if (c == '\n') {
+		// Si previamente llego un CR, es un CRLF
+		// Ignoro el LF
+		if (last_was_cr[n]) last_was_cr[n] = 0;
+		else {
+			// Es un LF solo
+			buffer_push(&rx_buffer[n], '\0');
+			// levanto flag de nueva linea
+			flag_new_line[n] = 1;
+		}
+	}
+	// Si llego backspace
+	// Teraterm manda 0x08 (ASCII BS).
+	// Algunos terminales mandan 0x7F (DEL).
+	// Conviene manejar los dos:
+	else if (c == '\b' || c == 0x7F) {
+		if (buffer_unpush(&rx_buffer[n])) {
+			// habia algo: mandar secuencia de borrado
+			rx_echo[0] = '\b';
+			rx_echo[1] = ' ';
+			rx_echo[2] = '\b';
+			rx_echo[3] = '\0';
+#if ECHO_ENABLED
+			uart_write(n, rx_echo);
+#endif
+		}
+		else {
+			// buffer vacio: no echo
+			rx_echo[0] = '\0';
+		}
+		last_was_cr[n] = 0;
+	}
+	else {
+		last_was_cr[n] = 0;
+		buffer_push(&rx_buffer[n], c);
+		// escribo echo de caracter
+		rx_echo[0] = c;
+		rx_echo[1] = '\0';
+
+#if ECHO_ENABLED
+		uart_write(n, rx_echo);
+#endif
+	}
+}

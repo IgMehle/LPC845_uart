@@ -33,7 +33,7 @@ typedef enum { UART_MODE_RAW, UART_MODE_TERMINAL } uart_mode_t;
 
 // RING BUFFER
 typedef struct {
-	char bf[UART_BUFFER_SIZE];
+	uint8_t bf[UART_BUFFER_SIZE];
 	uint8_t head;
 	uint8_t tail;
 	//uint8_t count;
@@ -49,10 +49,12 @@ typedef struct {
 	uint32_t rx_drop;
 	uint32_t tx_drop;   // no entraron en el buffer de TX
 } uart_stats_t;
-// extern volatile uart_stats_t uart_stats[UART_INSTANCES];
+
+// para acceder desde el main
+extern volatile uart_stats_t uart_stats[UART_INSTANCES];
 
 // INIT
-void 	uart_init(uint8_t n, uint32_t baudrate, uart_mode_t m);
+void 	uart_init(uint8_t n, uint32_t baudrate, uart_mode_t mode);
 void 	uart_enable_irq(uint8_t n);
 
 // ISR
@@ -66,13 +68,13 @@ uint8_t uart_eol_received(uint8_t n);
 size_t 	uart_readline(uint8_t n, char *ptr);
 
 // WRITE
-bool 	uart_putc(uint8_t n, char c);
-size_t 	uart_write_blocking(uint8_t n, const char *ptr);
+bool 	uart_putc(uint8_t n, uint8_t c);
 size_t 	uart_write(uint8_t n, const char *ptr);
+size_t 	uart_write_blocking(uint8_t n, const char *ptr);
 #define uart_puts(uart, str) uart_write(uart, str)
 
-// HANDLING
-size_t 	uart_tx_free(uint8_t n);
+// UTILS
+size_t uart_tx_free(uint8_t n);
 
 // IMPLEMENTAR A FUTURO
 //#define PRINTF  printf
